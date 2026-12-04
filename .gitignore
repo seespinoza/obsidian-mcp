@@ -10,4 +10,4 @@ build/
 # local runtime data: never commit notes, tokens or OAuth state
 .env
 .data/
-vault/
+/vault/
