@@ -45,6 +45,7 @@ jobs:
           JWT_SIGNING_KEY: ${{ secrets.JWT_SIGNING_KEY }}
           STORAGE_ENCRYPTION_KEY: ${{ secrets.STORAGE_ENCRYPTION_KEY }}
         run: |
+          set -o pipefail   # otherwise `| tee` hides a failed deployment and the job goes green
           az deployment group create \
             --resource-group "${{ vars.AZURE_RG }}" \
             --template-file infra/main.bicep \

@@ -63,11 +63,17 @@ RG=obsidian-mcp-rg; LOC=eastus; REPO=<github-user>/<repo-name>
 az group create -n $RG -l $LOC
 az provider register -n Microsoft.App --wait
 az provider register -n Microsoft.OperationalInsights --wait
+az provider register -n Microsoft.Storage --wait
 APP_ID=$(az ad app create --display-name obsidian-mcp-github --query appId -o tsv)
 az ad sp create --id $APP_ID
 az ad app federated-credential create --id $APP_ID --parameters "{\"name\":\"github-production\",\"issuer\":\"https://token.actions.githubusercontent.com\",\"subject\":\"repo:$REPO:environment:production\",\"audiences\":[\"api://AzureADTokenExchange\"]}"
 az role assignment create --assignee $APP_ID --role Contributor --scope $(az group show -n $RG --query id -o tsv)
 echo "AZURE_CLIENT_ID=$APP_ID"; az account show --query "{AZURE_TENANT_ID:tenantId, AZURE_SUBSCRIPTION_ID:id}" -o table
+```
+
+If the Azure login step in Actions later fails with `AADSTS700213: No matching federated identity record found for presented assertion subject 'repo:<user>@<id>/<repo>@<id>:environment:production'`, GitHub is sending the newer ID-based subject. Add a second federated credential with exactly the subject shown in that error:
+```bash
+az ad app federated-credential create --id $APP_ID --parameters '{"name":"github-production-ids","issuer":"https://token.actions.githubusercontent.com","subject":"<subject from the error>","audiences":["api://AzureADTokenExchange"]}'
 ```
 
 ### 3. GitHub: repo, environment, variables and secrets
