@@ -1,0 +1,69 @@
+name: Infrastructure
+
+# Creates/updates all Azure resources from infra/main.bicep.
+# Run it by hand the first time (Actions > Infrastructure > Run workflow), then again whenever
+# you change infra/ or a secret. Code changes deploy through deploy.yml instead.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [infra/**]
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  infra:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Pick image (keep the running one if the app exists)
+        id: img
+        run: |
+          current=$(az containerapp show -n "${{ vars.APP_NAME }}" -g "${{ vars.AZURE_RG }}" \
+            --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)
+          echo "image=${current:-ghcr.io/${{ github.repository_owner }}/obsidian-mcp:latest}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy Bicep
+        id: bicep
+        env:
+          OBSIDIAN_AUTH_TOKEN: ${{ secrets.OBSIDIAN_AUTH_TOKEN }}
+          OBSIDIAN_VAULT_PASSWORD: ${{ secrets.OBSIDIAN_VAULT_PASSWORD }}
+          GH_OAUTH_CLIENT_SECRET: ${{ secrets.GH_OAUTH_CLIENT_SECRET }}
+          JWT_SIGNING_KEY: ${{ secrets.JWT_SIGNING_KEY }}
+          STORAGE_ENCRYPTION_KEY: ${{ secrets.STORAGE_ENCRYPTION_KEY }}
+        run: |
+          az deployment group create \
+            --resource-group "${{ vars.AZURE_RG }}" \
+            --template-file infra/main.bicep \
+            --name "obsidian-mcp-${{ github.run_number }}" \
+            --parameters \
+              appName="${{ vars.APP_NAME }}" \
+              image="${{ steps.img.outputs.image }}" \
+              obsidianVault="${{ vars.OBSIDIAN_VAULT }}" \
+              allowedGithubUsers="${{ vars.ALLOWED_GITHUB_USERS }}" \
+              githubClientId="${{ vars.GH_OAUTH_CLIENT_ID }}" \
+              obsidianAuthToken="$OBSIDIAN_AUTH_TOKEN" \
+              obsidianVaultPassword="$OBSIDIAN_VAULT_PASSWORD" \
+              githubClientSecret="$GH_OAUTH_CLIENT_SECRET" \
+              jwtSigningKey="$JWT_SIGNING_KEY" \
+              storageEncryptionKey="$STORAGE_ENCRYPTION_KEY" \
+            --query properties.outputs -o json | tee outputs.json
+          {
+            echo "### Obsidian MCP"
+            echo "- MCP URL (add to Claude): \`$(jq -r .mcpUrl.value outputs.json)\`"
+            echo "- GitHub OAuth App callback URL: \`$(jq -r .oauthCallbackUrl.value outputs.json)\`"
+            echo "- Homepage URL: \`$(jq -r .url.value outputs.json)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
